@@ -1,0 +1,116 @@
+{
+  "folders": [
+    { "path": "." }
+  ],
+  "extensions": {
+    "recommendations": ["golang.go"]
+  },
+  "launch": {
+    "version": "0.2.0",
+    "configurations": [
+      {
+        "name": "Debug Go backend",
+        "type": "go",
+        "request": "launch",
+        "mode": "debug",
+        "program": "${workspaceFolder}/backend/cmd/server",
+        "cwd": "${workspaceFolder}/backend",
+        "envFile": "${workspaceFolder}/.env",
+        "env": {
+          "HTTP_HOST": "127.0.0.1",
+          "HTTP_PORT": "3000",
+          "PUBLIC_ORIGIN": "http://127.0.0.1:5173",
+          "POSTGRES_HOST": "127.0.0.1",
+          "POSTGRES_PORT": "15432",
+          "REDIS_HOST": "127.0.0.1",
+          "REDIS_PORT": "16379"
+        },
+        "preLaunchTask": "Start debug databases"
+      },
+      {
+        "name": "Debug React in Chrome",
+        "type": "chrome",
+        "request": "launch",
+        "url": "http://127.0.0.1:5173",
+        "webRoot": "${workspaceFolder}/frontend",
+        "preLaunchTask": "Prepare browser debug"
+      }
+    ],
+    "compounds": [
+      {
+        "name": "Debug full stack",
+        "configurations": ["Debug Go backend", "Debug React in Chrome"],
+        "stopAll": true
+      }
+    ]
+  },
+  "tasks": {
+    "version": "2.0.0",
+    "tasks": [
+      {
+        "label": "Start debug databases",
+        "type": "process",
+        "command": "docker",
+        "args": [
+          "compose", "-p", "bello-trello-debug", "--env-file", ".env",
+          "-f", "docker-compose.yml", "-f", "docker-compose.debug.yml",
+          "up", "-d", "--wait", "--wait-timeout", "60", "postgres", "redis"
+        ],
+        "options": { "cwd": "${workspaceFolder}" },
+        "problemMatcher": []
+      },
+      {
+        "label": "Stop debug databases",
+        "type": "process",
+        "command": "docker",
+        "args": [
+          "compose", "-p", "bello-trello-debug", "--env-file", ".env",
+          "-f", "docker-compose.yml", "-f", "docker-compose.debug.yml",
+          "down"
+        ],
+        "options": { "cwd": "${workspaceFolder}" },
+        "problemMatcher": []
+      },
+      {
+        "label": "Start Vite for debugging",
+        "type": "shell",
+        "command": "npm",
+        "windows": { "command": "npm.cmd" },
+        "args": [
+          "run", "dev", "--", "--host", "127.0.0.1", "--port", "5173",
+          "--strictPort", "--clearScreen", "false"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}/frontend",
+          "env": { "BACKEND_URL": "http://127.0.0.1:3000", "NO_COLOR": "1", "FORCE_COLOR": "0" }
+        },
+        "isBackground": true,
+        "problemMatcher": {
+          "owner": "vite",
+          "pattern": { "regexp": "^([^:]+):(\\d+):(\\d+): (.+)$", "file": 1, "line": 2, "column": 3, "message": 4 },
+          "background": {
+            "activeOnStart": true,
+            "beginsPattern": "^\\s*> .*dev\\b",
+            "endsPattern": "Local:.*http://127\\.0\\.0\\.1:5173/"
+          }
+        }
+      },
+      {
+        "label": "Wait for debug backend",
+        "type": "process",
+        "command": "node",
+        "args": [
+          "-e",
+          "const { setTimeout: sleep } = require('node:timers/promises'); (async () => { const end = Date.now() + 120000; while (Date.now() < end) { try { if ((await fetch('http://127.0.0.1:3000/api/readyz', { signal: AbortSignal.timeout(1000) })).ok) return; } catch {} await sleep(500); } console.error('Backend not ready. Start Debug Go backend or check its Debug Console.'); process.exitCode = 1; })();"
+        ],
+        "problemMatcher": []
+      },
+      {
+        "label": "Prepare browser debug",
+        "dependsOn": ["Start Vite for debugging", "Wait for debug backend"],
+        "dependsOrder": "parallel",
+        "problemMatcher": []
+      }
+    ]
+  }
+}
