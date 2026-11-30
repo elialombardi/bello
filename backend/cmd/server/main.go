@@ -10,12 +10,15 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/recover"
+	"github.com/gofiber/fiber/v3/middleware/static"
 	"github.com/joho/godotenv"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/driver/postgres"
@@ -176,6 +179,11 @@ func run() error {
 
 	app := newApp(check)
 	routes.Register(app)
+	if dir := os.Getenv("FRONTEND_DIR"); dir != "" {
+		if err := registerFrontend(app, dir); err != nil {
+			return err
+		}
+	}
 	app.Hooks().OnPreShutdown(func() error {
 		notices.Stop()
 		return nil
@@ -215,6 +223,32 @@ func newApp(check func(context.Context) error) *fiber.App {
 		return c.SendStatus(fiber.StatusOK)
 	})
 	return app
+}
+
+func registerFrontend(app *fiber.App, dir string) error {
+	index := filepath.Join(dir, "index.html")
+	info, err := os.Stat(index)
+	if err != nil {
+		return fmt.Errorf("load frontend index: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("frontend index %q is not a regular file", index)
+	}
+
+	app.Add([]string{fiber.MethodGet, fiber.MethodHead}, "/*", func(c fiber.Ctx) error {
+		segment, _, _ := strings.Cut(strings.TrimPrefix(c.Path(), "/"), "/")
+		switch strings.ToLower(segment) {
+		case "api", "ws":
+			return fiber.ErrNotFound
+		}
+		return c.Next()
+	}, static.New(dir), func(c fiber.Ctx) error {
+		if c.Path() == "/assets" || strings.HasPrefix(c.Path(), "/assets/") || path.Ext(c.Path()) != "" {
+			return fiber.ErrNotFound
+		}
+		return c.SendFile(index)
+	})
+	return nil
 }
 
 func openPostgres() (*gorm.DB, error) {

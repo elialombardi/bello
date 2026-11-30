@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"trello.local/backend/internal/notify"
 	"trello.local/backend/internal/store"
 )
 
@@ -320,7 +321,7 @@ func (a *API) inviteMember(c fiber.Ctx) error {
 			return err
 		}
 		invited = member{ID: user.ID, Username: user.Username}
-		return nil
+		return notify.RecordBoardSubscriptions(tx, *board, user.ID)
 	})
 	if err != nil {
 		return err

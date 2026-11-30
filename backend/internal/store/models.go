@@ -140,6 +140,22 @@ type Notification struct {
 	UpdatedAt      time.Time
 }
 
+type InboxNotification struct {
+	ID         uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid();index:idx_inbox_history,priority:3" json:"id"`
+	UserID     uuid.UUID  `gorm:"type:uuid;not null;index:idx_inbox_history,priority:1" json:"-"`
+	User       *User      `gorm:"constraint:OnDelete:CASCADE" json:"-"`
+	BoardID    uuid.UUID  `gorm:"type:uuid;not null;index" json:"board_id"`
+	Board      *Board     `gorm:"constraint:OnDelete:CASCADE" json:"-"`
+	CardID     *uuid.UUID `gorm:"type:uuid;index" json:"card_id,omitempty"`
+	Card       *Card      `gorm:"constraint:OnDelete:CASCADE" json:"-"`
+	Event      string     `gorm:"type:varchar(32);not null" json:"event"`
+	BoardTitle string     `gorm:"type:varchar(120);not null" json:"board_title"`
+	CardTitle  string     `gorm:"type:varchar(120);not null" json:"card_title,omitempty"`
+	SenderName string     `gorm:"type:varchar(32);not null" json:"sender_name,omitempty"`
+	Seen       bool       `gorm:"not null;default:false" json:"seen"`
+	CreatedAt  time.Time  `gorm:"not null;index:idx_inbox_history,priority:2" json:"created_at"`
+}
+
 func Migrate(db *gorm.DB) error {
 	// Only one backend instance may migrate the shared schema at a time.
 	return db.Transaction(func(tx *gorm.DB) error {
@@ -147,7 +163,7 @@ func Migrate(db *gorm.DB) error {
 			return err
 		}
 		if err := tx.AutoMigrate(&User{}, &Board{}, &BoardMember{}, &List{}, &Card{}, &ChatMessage{}, &Notification{},
-			&CardComment{}, &CardCommentImage{}, &CommentImageGarbage{}); err != nil {
+			&CardComment{}, &CardCommentImage{}, &CommentImageGarbage{}, &InboxNotification{}); err != nil {
 			return err
 		}
 		if err := tx.Exec(`CREATE OR REPLACE FUNCTION enqueue_comment_image_removal() RETURNS trigger

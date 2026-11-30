@@ -91,6 +91,9 @@ func (a *API) Register(app *fiber.App) {
 	api.Get("/admin/users/:username", a.requireAuth, a.findRoleAccount)
 	api.Patch("/admin/users/:username", a.requireAuth, a.setAccountRole)
 
+	api.Get("/notifications", a.requireAuth, a.listNotifications)
+	api.Patch("/notifications/:notificationId", a.requireAuth, a.setNotificationSeen)
+
 	settings := api.Group("/settings", a.requireAuth)
 	settings.Get("/notifications", a.getNotificationSettings)
 	settings.Patch("/notifications", a.patchNotificationSettings)

@@ -10,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, Outlet, useLocation } from 'react-router';
 import { authApi, errorMessage, sessionKey, type User } from './api';
+import { NavbarNotifications } from './notifications';
 import { LoadError, Loading } from './ui';
 
 function WorkspaceMark({ size }: { size: number }) {
@@ -58,6 +59,7 @@ function WorkspaceLayout({ user, darkMode, onToggleTheme }: { user: User } & The
           </Button>
           <Box sx={{ flex: 1 }} />
           <Typography variant="body2" sx={{ display: { xs: 'none', sm: 'block' } }}>{user.username}</Typography>
+          <NavbarNotifications key={user.id} userId={user.id} />
           <Tooltip title={themeAction}>
             <IconButton color="inherit" aria-label={themeAction} onClick={onToggleTheme}>
               {darkMode ? <LightModeOutlinedIcon /> : <DarkModeOutlinedIcon />}

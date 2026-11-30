@@ -86,6 +86,24 @@ export interface NotificationSettings extends NotificationPreferences {
   telegram_username?: string;
 }
 
+export interface InboxNotification {
+  id: string;
+  board_id: string;
+  card_id?: string;
+  event: 'board_subscribed' | 'card_assigned' | 'comment_mentioned';
+  board_title: string;
+  card_title?: string;
+  sender_name?: string;
+  seen: boolean;
+  created_at: string;
+}
+
+interface NotificationPage {
+  notifications: InboxNotification[];
+  unseen: number;
+  before?: string;
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -238,4 +256,11 @@ export const settingsApi = {
   linkTelegram: () => request<{ url: string }>('/settings/telegram/link', { method: 'POST' }),
   unlinkTelegram: () => request('/settings/telegram/link', { method: 'DELETE' }),
   testTelegram: () => request<{ id: string; status: string }>('/settings/telegram/test', { method: 'POST' }),
+};
+
+export const notificationsApi = {
+  list: (before: string | null, signal: AbortSignal) =>
+    request<NotificationPage>('/notifications' + (before ? `?${new URLSearchParams({ before })}` : ''), { signal }),
+  setSeen: ({ id, seen }: Pick<InboxNotification, 'id' | 'seen'>) =>
+    request(`/notifications/${encodeURIComponent(id)}`, { method: 'PATCH', body: { seen } }),
 };

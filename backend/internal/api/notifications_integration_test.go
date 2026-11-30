@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,6 +22,88 @@ import (
 	"trello.local/backend/internal/notify"
 	"trello.local/backend/internal/store"
 )
+
+func TestNotificationInbox(t *testing.T) {
+	app, _, _ := integrationRoutes(t)
+	ownerID, owner := registerUser(t, app, "inbox-owner")
+	guestID, guest := registerUser(t, app, "inbox-guest")
+	_, outsider := registerUser(t, app, "inbox-outsider")
+	const inbox = "/api/notifications"
+	expect(t, app, 401, "GET", inbox, nil, nil, nil)
+
+	var board store.Board
+	var list store.List
+	var card store.Card
+	expect(t, app, 201, "POST", "/api/boards", owner, fiber.Map{"title": "Inbox board"}, &board)
+	base := "/api/boards/" + board.ID.String()
+	for _, status := range []int{201, 409} {
+		expect(t, app, status, "POST", base+"/members", owner, fiber.Map{"username": "inbox-guest"}, nil)
+	}
+	expect(t, app, 201, "POST", base+"/lists", owner, fiber.Map{"title": "List"}, &list)
+	cards := base + "/lists/" + list.ID.String() + "/cards"
+	expect(t, app, 201, "POST", cards, owner, fiber.Map{"title": "Task", "assignee_id": ownerID}, &card)
+	cardPath := cards + "/" + card.ID.String()
+	for range 2 {
+		expect(t, app, 200, "PATCH", cardPath, owner, fiber.Map{"assignee_id": guestID}, nil)
+	}
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("body", "Hi @Inbox-Guest, @inbox-guest and @inbox-outsider."); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	comments := base + "/cards/" + card.ID.String() + "/comments"
+	req := httptest.NewRequest("POST", comments, &body)
+	req.AddCookie(owner)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set("Origin", testOrigin)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var comment commentView
+	if err := json.NewDecoder(resp.Body).Decode(&comment); err != nil || resp.StatusCode != 201 {
+		t.Fatalf("comment POST returned %d: %v", resp.StatusCode, err)
+	}
+	commentPath := comments + "/" + comment.ID.String()
+	expect(t, app, 200, "PATCH", commentPath, owner, fiber.Map{"body": "Still @inbox-guest."}, nil)
+	expect(t, app, 200, "PATCH", commentPath, owner, fiber.Map{"body": "Now also @inbox-owner."}, nil)
+
+	var page notificationPage
+	expect(t, app, 200, "GET", inbox, guest, nil, &page)
+	if page.Unseen != 3 || len(page.Notifications) != 3 ||
+		page.Notifications[0].Event != notify.EventCommentMention || page.Notifications[0].SenderName != "inbox-owner" ||
+		page.Notifications[1].Event != notify.EventAssignment ||
+		page.Notifications[2].Event != notify.EventBoardSubscription {
+		t.Fatalf("unexpected guest inbox: %+v", page)
+	}
+	mention := page.Notifications[0]
+	if mention.BoardID != board.ID || mention.CardID == nil || *mention.CardID != card.ID {
+		t.Fatalf("unexpected notification target: %+v", mention)
+	}
+	expect(t, app, 200, "GET", inbox, owner, nil, &page)
+	if page.Unseen != 2 || page.Notifications[0].Event != notify.EventCommentMention {
+		t.Fatalf("new mention on edit did not notify the owner: %+v", page)
+	}
+	expect(t, app, 200, "GET", inbox, outsider, nil, &page)
+	if page.Unseen != 0 || len(page.Notifications) != 0 {
+		t.Fatalf("outsider received a notification: %+v", page)
+	}
+	seenPath := inbox + "/" + mention.ID.String()
+	expect(t, app, 404, "PATCH", seenPath, owner, fiber.Map{"seen": true}, nil)
+	expect(t, app, 400, "PATCH", seenPath, guest, fiber.Map{"seen": nil}, nil)
+	for _, seen := range []bool{true, false} {
+		expect(t, app, 204, "PATCH", seenPath, guest, fiber.Map{"seen": seen}, nil)
+		expect(t, app, 200, "GET", inbox, guest, nil, &page)
+		if page.Notifications[0].Seen != seen || (seen && page.Unseen != 2) || (!seen && page.Unseen != 3) {
+			t.Fatalf("seen toggle was not persisted: %+v", page)
+		}
+	}
+}
 
 func TestNotificationEventsAndPreferences(t *testing.T) {
 	app, db, cache := integrationRoutes(t)

@@ -17,7 +17,7 @@ import { useSortable } from '@dnd-kit/react/sortable';
 import { move } from '@dnd-kit/helpers';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Link, useNavigate, useOutletContext, useParams } from 'react-router';
+import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router';
 import {
   ApiError, boardKey, boardsApi, boardsKey, errorMessage,
   type Board, type BoardList, type Card, type Member, type User,
@@ -84,12 +84,27 @@ export default function BoardPage() {
 function BoardWorkspace({ board, user }: { board: Board; user: User }) {
   const query = useQueryClient();
   const navigate = useNavigate();
-  const [editor, setEditor] = useState<Editor | null>(null);
+  const [search, setSearch] = useSearchParams();
+  const [localEditor, setEditor] = useState<Editor | null>(null);
+  const linkedId = search.get('card');
+  const linkedList = linkedId ? board.lists.find(({ cards }) => cards.some(({ id }) => id === linkedId)) : undefined;
+  const linkedCard = linkedList?.cards.find(({ id }) => id === linkedId);
+  const editor: Editor | null = linkedList && linkedCard
+    ? { kind: 'editCard', list: linkedList, card: linkedCard, focusComments: search.get('comments') === '1' }
+    : localEditor;
   const [mineOnly, setMineOnly] = useState(false);
   const [notice, setNotice] = useState('');
   const key = boardKey(user.id, board.id);
   const owner = board.owner_id === user.id;
-  const close = () => setEditor(null);
+  const close = () => {
+    setEditor(null);
+    if (linkedId) {
+      const next = new URLSearchParams(search);
+      next.delete('card');
+      next.delete('comments');
+      setSearch(next, { replace: true });
+    }
+  };
   const refreshBoard = () => query.invalidateQueries({ queryKey: key });
   const refreshBoards = () => query.invalidateQueries({ queryKey: boardsKey(user.id) });
 
@@ -190,7 +205,7 @@ function BoardWorkspace({ board, user }: { board: Board; user: User }) {
         return <CardDialog list={editor.list} lists={board.lists} members={board.members} onClose={close}
           onSave={(fields) => changeBoard.mutateAsync(() => boardsApi.createCard(board.id, editor.list.id, fields))} />;
       case 'editCard':
-        return <CardDialog edit={{ card: editor.card, boardId: board.id, userId: user.id, focusComments: editor.focusComments }}
+        return <CardDialog key={editor.card.id} edit={{ card: editor.card, boardId: board.id, userId: user.id, focusComments: editor.focusComments }}
           list={editor.list} lists={board.lists} members={board.members} onClose={close}
           onSave={(fields, listId) => changeBoard.mutateAsync(() => boardsApi.updateCard(board.id, editor.list.id, editor.card.id, {
             ...fields, ...(listId === editor.list.id ? {} : { list_id: listId }),

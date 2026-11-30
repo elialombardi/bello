@@ -20,6 +20,9 @@ const (
 var preferenceColumns = []string{"users.id", "users.email_notifications", "users.email_chat_alerts", "users.telegram_chat_id", "users.telegram_chat_alerts"}
 
 func RecordAssignment(tx *gorm.DB, board store.Board, card store.Card) error {
+	if err := tx.Create(assignmentAlert(board, card)).Error; err != nil {
+		return err
+	}
 	var recipient store.User
 	if err := tx.Select(preferenceColumns).Where("users.id = ?", card.AssigneeID).Take(&recipient).Error; err != nil {
 		return err

@@ -6,7 +6,7 @@ on:
       - main
       - master
     paths:
-      - '**'  # Build on any change to backend code
+      - '**'  # Build on any repository change
   workflow_dispatch:  # Manual trigger
 
 env:
@@ -16,15 +16,10 @@ env:
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
-    
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-
-      - name: Set build timestamp
-        id: build_ts
-        run: |
-          echo "timestamp=$(date -u +%Y_%m_%d.%H.%M.%S)" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -48,7 +43,7 @@ jobs:
             org.opencontainers.image.title=Bello
             org.opencontainers.image.description=Beautiful Application
 
-      - name: Build and push Backend
+      - name: Build and push Bello
         id: build
         uses: docker/build-push-action@v5
         with:
@@ -58,9 +53,6 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          build-args: |
-            APP_VERSION=${{ steps.build_ts.outputs.timestamp }}
-            VITE_APP_VERSION=${{ steps.build_ts.outputs.timestamp }}
           # Add platforms if you need ARM support
           # platforms: linux/amd64,linux/arm64
 

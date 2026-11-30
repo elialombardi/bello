@@ -5,9 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +44,57 @@ func TestHealthEndpoints(t *testing.T) {
 		if res.StatusCode != tc.want {
 			t.Errorf("%s (dependencies healthy: %t) returned %d, want %d", tc.path, tc.healthy, res.StatusCode, tc.want)
 		}
+	}
+}
+
+func TestRegisterFrontend(t *testing.T) {
+	dir := t.TempDir()
+	app := newApp(func(context.Context) error { return nil })
+	if err := registerFrontend(app, dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("register frontend without index: got %v, want file not found", err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "assets"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	const index = "<!doctype html><title>Bello</title>"
+	const script = "console.log('Bello');"
+	for name, body := range map[string]string{"index.html": index, "assets/app.js": script} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := registerFrontend(app, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		method, path string
+		status       int
+		body         string
+	}{
+		{http.MethodGet, "/", http.StatusOK, index},
+		{http.MethodGet, "/boards/example", http.StatusOK, index},
+		{http.MethodHead, "/boards/example", http.StatusOK, ""},
+		{http.MethodGet, "/assets/app.js", http.StatusOK, script},
+		{http.MethodGet, "/assets/missing.js", http.StatusNotFound, ""},
+		{http.MethodGet, "/API/missing", http.StatusNotFound, ""},
+		{http.MethodGet, "/ws/missing", http.StatusNotFound, ""},
+		{http.MethodGet, readyPath, http.StatusOK, "OK"},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			res, err := app.Test(httptest.NewRequest(tc.method, tc.path, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			body, err := io.ReadAll(res.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.StatusCode != tc.status || (tc.status == http.StatusOK && string(body) != tc.body) {
+				t.Errorf("got %d %q, want %d %q", res.StatusCode, body, tc.status, tc.body)
+			}
+		})
 	}
 }
 

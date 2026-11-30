@@ -12,6 +12,7 @@ import (
 	"mime/multipart"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -23,6 +24,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"trello.local/backend/internal/commentimages"
+	"trello.local/backend/internal/notify"
 	"trello.local/backend/internal/store"
 )
 
@@ -192,10 +194,14 @@ func (a *API) createComment(c fiber.Ctx) error {
 			return err
 		}
 		comment.Author = &author
-		if err := resolveMentions(tx, boardID, &comment); err != nil {
+		recipients, err := resolveMentions(tx, boardID, &comment)
+		if err != nil {
 			return err
 		}
 		if err := tx.Omit("Author", "Images").Create(&comment).Error; err != nil {
+			return err
+		}
+		if err := notify.RecordCommentMentions(tx, boardID, cardID, author.Username, recipients); err != nil {
 			return err
 		}
 		for _, file := range images {
@@ -261,11 +267,14 @@ func (a *API) editComment(c fiber.Ctx) error {
 		}
 		editedAt := time.Now().UTC()
 		comment.Body, comment.EditedAt = body, &editedAt
-		comment.Mentions = []string{}
-		if err := resolveMentions(tx, boardID, &comment); err != nil {
+		recipients, err := resolveMentions(tx, boardID, &comment)
+		if err != nil {
 			return err
 		}
-		return tx.Model(&comment).Select("body", "mentions", "edited_at").Updates(&comment).Error
+		if err := tx.Model(&comment).Select("body", "mentions", "edited_at").Updates(&comment).Error; err != nil {
+			return err
+		}
+		return notify.RecordCommentMentions(tx, boardID, cardID, comment.Author.Username, recipients)
 	})
 	if err != nil {
 		return err
@@ -273,7 +282,9 @@ func (a *API) editComment(c fiber.Ctx) error {
 	return c.JSON(makeCommentView(comment))
 }
 
-func resolveMentions(db *gorm.DB, boardID uuid.UUID, comment *store.CardComment) error {
+func resolveMentions(db *gorm.DB, boardID uuid.UUID, comment *store.CardComment) ([]uuid.UUID, error) {
+	previous := comment.Mentions
+	comment.Mentions = []string{}
 	seen := make(map[string]bool)
 	var names []string
 	for _, match := range mentionPattern.FindAllStringSubmatch(comment.Body, -1) {
@@ -284,11 +295,23 @@ func resolveMentions(db *gorm.DB, boardID uuid.UUID, comment *store.CardComment)
 		}
 	}
 	if len(names) == 0 {
-		return nil
+		return nil, nil
 	}
-	return db.Model(&store.User{}).Joins("JOIN board_members ON board_members.user_id = users.id").
+	var mentions []member
+	if err := db.Model(&store.User{}).Select("users.id, users.username").
+		Joins("JOIN board_members ON board_members.user_id = users.id").
 		Where("board_members.board_id = ? AND users.username IN ?", boardID, names).
-		Order("users.username").Pluck("users.username", &comment.Mentions).Error
+		Order("users.username").Find(&mentions).Error; err != nil {
+		return nil, err
+	}
+	var recipients []uuid.UUID
+	for _, mention := range mentions {
+		comment.Mentions = append(comment.Mentions, mention.Username)
+		if !slices.Contains(previous, mention.Username) {
+			recipients = append(recipients, mention.ID)
+		}
+	}
+	return recipients, nil
 }
 
 type imageUpload struct {

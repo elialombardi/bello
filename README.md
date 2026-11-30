@@ -64,11 +64,26 @@ For host-run development, run `npm run dev` in `frontend`. Set the backend's `PU
 
 ### Debug in VS Code
 
-Open `bello.code-workspace` with Docker running. Install Go and Node.js on your `PATH`, install the recommended **Go** extension, and use **Go: Install/Update Tools** to install `dlv`. Copy `.env.example` to `.env` if needed, replace the sample secrets, and run `npm ci` in `frontend` if dependencies are not installed. For debugging without notifications, leave `SMTP_HOST` and `TELEGRAM_BOT_TOKEN` empty in `.env`; for a host-run Mailpit or MailHog, use `SMTP_HOST=localhost`.
+Open `bello.code-workspace` with Docker running. Install Go and Node.js on your `PATH`, install the recommended **Go** extension, and use **Go: Install/Update Tools** to install `dlv`. Copy `.env.example` to `.env` if needed, replace the sample secrets, and run `npm ci` in `frontend` if dependencies are not installed. For debugging without email or Telegram notifications, leave `SMTP_HOST` and `TELEGRAM_BOT_TOKEN` empty in `.env`; for a host-run Mailpit or MailHog, use `SMTP_HOST=localhost`.
 
 In **Run and Debug**, choose **Debug full stack** and press F5. VS Code starts PostgreSQL and Redis in the separate `bello-trello-debug` Compose project, launches the Go server with Delve, and opens Chrome at <http://127.0.0.1:5173> once the backend and Vite are ready. Set breakpoints in `backend` and `frontend/src`. **Debug Go backend** and **Debug React in Chrome** also work separately; the Chrome configuration expects the local backend to be running.
 
 After debugging, use **Tasks: Terminate Task** to stop Vite if it is still running, and **Tasks: Run Task → Stop debug databases** to stop PostgreSQL and Redis without deleting their debug volumes.
+
+## Run the single application image
+
+The root Dockerfile bundles the frontend and API on port `8080`. PostgreSQL and Redis still run separately. As an alternative to the full Compose stack, build and run the image from the repository root with your configured `.env`:
+
+```sh
+docker build -t bello .
+docker compose -p bello-trello up -d --wait postgres redis
+docker run --rm --name bello --network bello-trello_default \
+  -p 127.0.0.1:8080:8080 --env-file .env -e POSTGRES_HOST=postgres \
+  --add-host host.docker.internal:host-gateway \
+  -v bello-trello_comment-images:/app/comment-images bello
+```
+
+Open <http://localhost:8080>. Keep `PUBLIC_ORIGIN` aligned with the browser URL. Stop the full Compose stack first if it's already using port `8080`.
 
 ## REST API
 
@@ -90,6 +105,8 @@ Write requests must send the matching `Origin` (by default `http://localhost:808
 | `/api/boards/:boardId/cards/:cardId/comments` | `GET` newest comments (optional `before` comment ID); `POST` multipart `body` and/or repeated `images` fields. Members only. |
 | `/api/boards/:boardId/cards/:cardId/comments/:commentId` | Author-only `PATCH` with a JSON `body`. Returns the updated comment; attachments are unchanged. |
 | `/api/boards/:boardId/cards/:cardId/comments/:commentId/images/:imageId` | `GET` an image through the authenticated API. Members only. |
+| `/api/notifications[?before=:notificationId]` | `GET` your inbox, newest first, with the total unseen count and a cursor when more entries are available. |
+| `/api/notifications/:notificationId` | `PATCH` with `{"seen": true}` or `{"seen": false}`. |
 | `/api/settings/notifications` | `GET` your channel settings; `PATCH` any of `email_enabled`, `email_chat_alerts`, or `telegram_chat_alerts`. |
 | `/api/settings/telegram/link` | `POST` to generate a short-lived link; `DELETE` to unlink and invalidate pending links. |
 | `/api/settings/telegram/test` | `POST` to queue a test message for your linked chat (`202`, at most once every 30 seconds). |
@@ -103,6 +120,8 @@ To run backend integration tests, set `TEST_POSTGRES_URL` and `TEST_REDIS_URL` t
 Upgrade `/ws/chat/:boardId` using the same session cookie and configured browser origin. The server sends `{"type":"ready"}` when the board subscription is active. Send a text frame containing `{"message":"Hello"}` with an optional `requestId` string. A successful write is persisted before broadcast; events carry `id`, `sequence`, `userId`, `username`, `boardId`, `message`, and `timestamp`. With a `requestId`, the sender also receives a `sent` frame containing that ID and the persisted event, or an `error` frame. Use the message ID to deduplicate history, acknowledgements, and live events. Redis Pub/Sub does not replay events; recent history is recovered from PostgreSQL.
 
 ## Notification configuration
+
+Use the navbar bell to view notifications and mark them seen or unseen. Board membership is your board subscription, and the current card assignee is automatically subscribed to that card. The inbox alerts you when someone adds you to a board, assigns you a card, or mentions your username in a card comment. Editing a comment only alerts newly added mentions. The inbox works without email or Telegram.
 
 Open **Settings → Notifications** to manage your channels. Email and both channels' chat alerts start turned off. Assigning or reassigning a card notifies the assignee through enabled channels. Chat alerts exclude the sender and do not include the message body. Due-date reminders and Done alerts are not included.
 

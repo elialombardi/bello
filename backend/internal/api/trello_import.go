@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"trello.local/backend/internal/notify"
 	"trello.local/backend/internal/store"
 )
 
@@ -252,10 +253,17 @@ func (a *API) importTrello(c fiber.Ctx) error {
 			return err
 		}
 		members := make([]store.BoardMember, 0, len(membership))
+		var added []uuid.UUID
 		for id := range membership {
 			members = append(members, store.BoardMember{BoardID: board.ID, UserID: id})
+			if id != board.OwnerID {
+				added = append(added, id)
+			}
 		}
 		if err := tx.CreateInBatches(members, 100).Error; err != nil {
+			return err
+		}
+		if err := notify.RecordBoardSubscriptions(tx, board, added...); err != nil {
 			return err
 		}
 		for i := range plan.lists {
@@ -280,6 +288,9 @@ func (a *API) importTrello(c fiber.Ctx) error {
 		}
 		if len(plan.cards) > 0 {
 			if err := tx.CreateInBatches(plan.cards, 100).Error; err != nil {
+				return err
+			}
+			if err := notify.RecordImportedAssignments(tx, board, plan.cards); err != nil {
 				return err
 			}
 		}

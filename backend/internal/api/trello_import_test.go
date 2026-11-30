@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
+	"trello.local/backend/internal/notify"
 )
 
 func TestTrelloImport(t *testing.T) {
@@ -59,6 +61,12 @@ func TestTrelloImport(t *testing.T) {
 		older.Title != "Older" || older.AssigneeID != importerID ||
 		len(active.AttachmentLinks) != 1 || active.AttachmentLinks[0].URL != "https://example.test/document" {
 		t.Fatalf("unexpected imported cards: %+v, %+v", active, older)
+	}
+	var inbox notificationPage
+	expect(t, app, 200, "GET", "/api/notifications", assignee, nil, &inbox)
+	if inbox.Unseen != 2 || len(inbox.Notifications) != 2 ||
+		inbox.Notifications[0].Event != notify.EventAssignment || inbox.Notifications[1].Event != notify.EventBoardSubscription {
+		t.Fatalf("unexpected inbox for mapped member: %+v", inbox)
 	}
 	var thread struct{ Comments []commentView }
 	expect(t, app, 200, "GET", boardPath+"/cards/"+active.ID.String()+"/comments", assignee, nil, &thread)
